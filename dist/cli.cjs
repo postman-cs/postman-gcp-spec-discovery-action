@@ -44924,6 +44924,26 @@ function createLogger(options) {
   return root;
 }
 
+// node_modules/@postman-cs/automation-core/dist/http/http-error.js
+function toOneLine(value) {
+  const source = String(value ?? "");
+  let output = "";
+  let pendingSpace = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const code = source.charCodeAt(index);
+    if (code <= 32 || code === 127) {
+      pendingSpace = output.length > 0;
+      continue;
+    }
+    if (pendingSpace) {
+      output += " ";
+      pendingSpace = false;
+    }
+    output += source.charAt(index);
+  }
+  return output;
+}
+
 // node_modules/@postman-cs/automation-core/dist/http/retry.js
 function sleep(delayMs) {
   return new Promise((resolve) => {
@@ -44966,6 +44986,82 @@ async function retry(operation, options = {}) {
   }
   throw new Error("Retry exhausted without returning or throwing");
 }
+
+// node_modules/@postman-cs/automation-core/dist/http/endpoints.js
+var PROD_US_ENDPOINTS = Object.freeze({
+  apiBaseUrl: "https://api.getpostman.com",
+  iapubBaseUrl: "https://iapub.postman.co",
+  bifrostBaseUrl: "https://bifrost-premium-https-v4.gw.postman.com",
+  fallbackBaseUrl: "https://go.postman.co/_api",
+  gatewayBaseUrl: "https://gateway.postman.com",
+  webBaseUrl: "https://go.postman.co",
+  observabilityBaseUrl: "https://api.observability.postman.com",
+  observabilityEnv: "production",
+  cliInstallUrl: "https://dl-cli.pstmn.io/install/unix.sh",
+  cliWindowsInstallUrl: "https://dl-cli.pstmn.io/install/win64.ps1",
+  appVersionBaseUrl: "https://dl.pstmn.io"
+});
+var PROD_EU_ENDPOINTS = Object.freeze({
+  apiBaseUrl: "https://api.eu.postman.com",
+  iapubBaseUrl: "https://iapub.eu.postman.co",
+  bifrostBaseUrl: "https://bifrost-premium-https.gw.eu.postman.com",
+  fallbackBaseUrl: "https://go.eu.postman.co/_api",
+  gatewayBaseUrl: "https://gateway.eu.postman.com",
+  webBaseUrl: "https://go.eu.postman.co",
+  observabilityBaseUrl: "https://api.observability.eu.postman.com",
+  observabilityEnv: "production",
+  cliInstallUrl: "https://dl-cli.pstmn.io/install/unix.sh",
+  cliWindowsInstallUrl: "https://dl-cli.pstmn.io/install/win64.ps1",
+  appVersionBaseUrl: "https://dl.pstmn.io"
+});
+var BETA_US_ENDPOINTS = Object.freeze({
+  apiBaseUrl: "https://api.getpostman-beta.com",
+  iapubBaseUrl: "https://iapub.postman.co",
+  bifrostBaseUrl: "https://bifrost-https-v4.gw.postman-beta.com",
+  fallbackBaseUrl: "https://go.postman-beta.co/_api",
+  gatewayBaseUrl: "https://gateway.postman-beta.com",
+  webBaseUrl: "https://go.postman-beta.co",
+  observabilityBaseUrl: "https://api.observability.postman-beta.com",
+  observabilityEnv: "beta",
+  cliInstallUrl: "https://dl-cli.pstmn-beta.io/install/unix.sh",
+  cliWindowsInstallUrl: "https://dl-cli.pstmn-beta.io/install/win64.ps1",
+  appVersionBaseUrl: "https://dl.pstmn.io"
+});
+var POSTMAN_ENDPOINTS = Object.freeze({
+  prod: Object.freeze({
+    us: PROD_US_ENDPOINTS,
+    eu: PROD_EU_ENDPOINTS
+  }),
+  beta: Object.freeze({
+    us: BETA_US_ENDPOINTS
+  })
+});
+function parsePostmanRegion(value) {
+  const normalized = String(value || "us").trim().toLowerCase();
+  if (normalized === "us" || normalized === "eu") {
+    return normalized;
+  }
+  throw new Error(`Unsupported postman-region "${toOneLine(String(value ?? ""))}". Supported values: us, eu`);
+}
+function parsePostmanStack(value) {
+  const normalized = String(value || "prod").trim().toLowerCase();
+  if (normalized === "prod" || normalized === "beta") {
+    return normalized;
+  }
+  throw new Error(`Unsupported postman-stack "${toOneLine(String(value ?? ""))}". Supported values: prod, beta`);
+}
+function resolvePostmanEndpoints(stack = "prod", region = "us") {
+  const normalizedStack = parsePostmanStack(stack);
+  const normalizedRegion = parsePostmanRegion(region);
+  if (normalizedStack === "beta" && normalizedRegion !== "us") {
+    throw new Error("postman-region=eu is only supported with postman-stack=prod");
+  }
+  const entry = normalizedStack === "beta" ? POSTMAN_ENDPOINTS.beta.us : POSTMAN_ENDPOINTS.prod[normalizedRegion];
+  return { ...entry };
+}
+
+// node_modules/@postman-cs/automation-core/dist/http/gateway-client.js
+var DEFAULT_POSTMAN_BIFROST_BASE_URL = POSTMAN_ENDPOINTS.prod.us.bifrostBaseUrl;
 
 // src/action-version.ts
 var import_node_fs2 = require("node:fs");
@@ -46626,7 +46722,7 @@ function formatUserSafeError(error) {
 
 // src/lib/postman/credential-identity.ts
 var sessionPath = "/api/sessions/current";
-var DEFAULT_IAPUB_BASE_URL = "https://iapub.postman.co";
+var DEFAULT_IAPUB_BASE_URL = POSTMAN_ENDPOINTS.prod.us.iapubBaseUrl;
 var SESSION_MAX_ATTEMPTS = 3;
 var SESSION_RETRY_BASE_DELAY_MS = 500;
 var SESSION_RETRY_MAX_DELAY_MS = 8e3;
@@ -46716,13 +46812,13 @@ async function resolveSessionIdentity(opts) {
   }
   return pending;
 }
-async function resolveTelemetryAccountType(accessToken, fetchImpl) {
+async function resolveTelemetryAccountType(accessToken, fetchImpl, iapubBaseUrl = DEFAULT_IAPUB_BASE_URL) {
   const token = String(accessToken || "").trim();
   if (!token) {
     return void 0;
   }
   const identity = await resolveSessionIdentity({
-    iapubBaseUrl: DEFAULT_IAPUB_BASE_URL,
+    iapubBaseUrl,
     accessToken: token,
     ...fetchImpl ? { fetchImpl } : {}
   }).catch(() => void 0);
@@ -46806,10 +46902,17 @@ async function probeSessionIdentity(baseUrl, accessToken, fetchImpl, maxAttempts
 // src/lib/postman/base-urls.ts
 var POSTMAN_ENDPOINT_PROFILES = {
   prod: {
-    apiBaseUrl: "https://api.getpostman.com",
-    iapubBaseUrl: "https://iapub.postman.co"
+    apiBaseUrl: POSTMAN_ENDPOINTS.prod.us.apiBaseUrl,
+    iapubBaseUrl: POSTMAN_ENDPOINTS.prod.us.iapubBaseUrl
   }
 };
+function resolvePostmanTelemetryEndpoints(region = "us") {
+  const endpoints = resolvePostmanEndpoints("prod", region);
+  return {
+    apiBaseUrl: endpoints.apiBaseUrl,
+    iapubBaseUrl: endpoints.iapubBaseUrl
+  };
+}
 
 // src/lib/postman/token-provider.ts
 var MintError = class extends Error {
@@ -47017,6 +47120,9 @@ function resolveTelemetryTeamId(env) {
   return String(env.POSTMAN_TEAM_ID ?? "").trim() || void 0;
 }
 async function prepareTelemetryCredentials(options) {
+  const endpoints = resolvePostmanTelemetryEndpoints(options.postmanRegion);
+  const apiBaseUrl = options.apiBaseUrl || endpoints.apiBaseUrl;
+  const iapubBaseUrl = options.iapubBaseUrl || endpoints.iapubBaseUrl;
   const apiKey = String(options.postmanApiKey || "").trim();
   const accessToken = String(options.postmanAccessToken || "").trim();
   if (!apiKey && !accessToken) {
@@ -47025,7 +47131,7 @@ async function prepareTelemetryCredentials(options) {
   const provider = new AccessTokenProvider({
     accessToken,
     apiKey,
-    apiBaseUrl: options.apiBaseUrl || POSTMAN_ENDPOINT_PROFILES.prod.apiBaseUrl,
+    apiBaseUrl,
     onToken: options.onToken,
     ...options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}
   });
@@ -47036,7 +47142,7 @@ async function prepareTelemetryCredentials(options) {
       const original = maskPmakDiagnostic(error instanceof Error ? error.message : String(error), [apiKey]);
       const status = error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : void 0;
       const diagnosis = status === 401 || status === 403 ? formatRejectedMint(original, await inspectPmakIdentity({
-        apiBaseUrl: options.apiBaseUrl || POSTMAN_ENDPOINT_PROFILES.prod.apiBaseUrl,
+        apiBaseUrl,
         apiKey,
         ...options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}
       })) : original;
@@ -47044,7 +47150,11 @@ async function prepareTelemetryCredentials(options) {
       return { provider };
     }
   }
-  const accountType = await resolveTelemetryAccountType(provider.current(), options.fetchImpl);
+  const accountType = await resolveTelemetryAccountType(
+    provider.current(),
+    options.fetchImpl,
+    iapubBaseUrl
+  );
   return {
     provider,
     ...accountType ? { accountType } : {}
@@ -47130,6 +47240,11 @@ var actionContract = {
       description: "Optional Postman service-account access token, used only to enrich anonymous telemetry with the session account_type. When omitted, postman-api-key alone can mint one for the same purpose. Not used for any GCP or Postman asset operation.",
       required: false,
       default: ""
+    },
+    "postman-region": {
+      description: "Optional Postman cloud region (us or eu) used for telemetry credential calls. Defaults to us.",
+      required: false,
+      default: "us"
     }
   },
   outputs: {
@@ -50686,12 +50801,22 @@ var DEFAULT_OUTPUT_DIR = "discovered-specs";
 var DEFAULT_REPO_ROOT = ".";
 var MINIMUM_RESOLVED_CONFIDENCE2 = 40;
 function getInput(name, env = process.env) {
-  const value = env[`INPUT_${name.replace(/-/g, "_").toUpperCase()}`];
-  if (value === void 0) {
-    return void 0;
+  const normalizedName = `INPUT_${name.replace(/-/g, "_").toUpperCase()}`;
+  const runnerName = `INPUT_${name.replace(/ /g, "_").toUpperCase()}`;
+  const normalizedRaw = env[normalizedName];
+  const runnerRaw = runnerName === normalizedName ? void 0 : env[runnerName];
+  const hasNormalized = normalizedRaw !== void 0;
+  const hasRunner = runnerRaw !== void 0;
+  if (hasNormalized && hasRunner) {
+    const normalizedValue = normalizeInputValue(normalizedRaw);
+    const runnerValue = normalizeInputValue(runnerRaw);
+    if (normalizedValue !== runnerValue) {
+      throw new Error(
+        `Conflicting values for ${name}: ${normalizedName} and ${runnerName} differ`
+      );
+    }
   }
-  const trimmed = value.trim();
-  return trimmed ? trimmed : void 0;
+  return normalizeInputValue(hasNormalized ? normalizedRaw : runnerRaw);
 }
 function normalizeInputValue(value) {
   if (value === void 0) return void 0;
@@ -51542,7 +51667,8 @@ var CLI_INPUT_NAMES = [
   "request-timeout-ms",
   "max-attempts",
   "postman-api-key",
-  "postman-access-token"
+  "postman-access-token",
+  "postman-region"
 ];
 var META_OPTIONS = /* @__PURE__ */ new Set(["result-json", "dotenv-path", "help", "version"]);
 var KNOWN_OPTIONS = /* @__PURE__ */ new Set([...CLI_INPUT_NAMES, ...META_OPTIONS]);
@@ -51714,20 +51840,24 @@ async function runCli(argv = process.argv.slice(2), runtime = {}) {
     logger: reporter
   });
   telemetry.setTeamId(resolveTelemetryTeamId(config.inputEnv));
-  const postmanApiKey = config.inputEnv.INPUT_POSTMAN_API_KEY ?? env.POSTMAN_API_KEY;
-  const postmanAccessToken = config.inputEnv.INPUT_POSTMAN_ACCESS_TOKEN ?? env.POSTMAN_ACCESS_TOKEN;
-  logger.addSecret(postmanApiKey);
-  logger.addSecret(postmanAccessToken);
-  const { accountType } = await logger.phase(
-    "prepare-telemetry-credentials",
-    async () => prepareTelemetryCredentials({
-      postmanApiKey,
-      postmanAccessToken,
-      onToken: (token) => logger.addSecret(token),
-      onWarning: (message) => reporter.warning(message)
-    })
-  );
+  let accountType;
   try {
+    const postmanApiKey = getInput("postman-api-key", config.inputEnv) ?? env.POSTMAN_API_KEY;
+    const postmanAccessToken = getInput("postman-access-token", config.inputEnv) ?? env.POSTMAN_ACCESS_TOKEN;
+    const postmanRegion = parsePostmanRegion(getInput("postman-region", config.inputEnv));
+    logger.addSecret(postmanApiKey);
+    logger.addSecret(postmanAccessToken);
+    const prepared = await logger.phase(
+      "prepare-telemetry-credentials",
+      async () => prepareTelemetryCredentials({
+        postmanApiKey,
+        postmanAccessToken,
+        postmanRegion,
+        onToken: (token) => logger.addSecret(token),
+        onWarning: (message) => reporter.warning(message)
+      })
+    );
+    accountType = prepared.accountType;
     const sdkOptions = { requestTimeoutMs: inputs.requestTimeoutMs, maxAttempts: inputs.maxAttempts };
     const injected = runtime.dependencies;
     const result = await execute(

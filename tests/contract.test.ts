@@ -50,7 +50,8 @@ const LOCKED_INPUT_ORDER = [
   'service-mapping-json',
   'output-dir',
   'postman-api-key',
-  'postman-access-token'
+  'postman-access-token',
+  'postman-region'
 ];
 
 describe('action contract', () => {

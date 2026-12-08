@@ -249,6 +249,11 @@ export const actionContract: GCPSpecDiscoveryActionContract = {
       description: 'Optional Postman service-account access token, used only to enrich anonymous telemetry with the session account_type. When omitted, postman-api-key alone can mint one for the same purpose. Not used for any GCP or Postman asset operation.',
       required: false,
       default: ''
+    },
+    'postman-region': {
+      description: 'Optional Postman cloud region (us or eu) used for telemetry credential calls. Defaults to us.',
+      required: false,
+      default: 'us'
     }
   },
   outputs: {

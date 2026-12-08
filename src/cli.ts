@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolvePathWithinRoot } from './lib/utils/resolve-path-within-root.js';
 
-import { actionSink, createLogger, createTelemetryContext } from '@postman-cs/automation-core';
+import { actionSink, createLogger, createTelemetryContext, parsePostmanRegion } from '@postman-cs/automation-core';
 
 import { resolveActionVersion } from './action-version.js';
 import {
@@ -12,7 +12,7 @@ import {
 } from './lib/gcp/clients.js';
 import { formatUserSafeError, sanitizeLogMessage } from './lib/logging/sanitize.js';
 import { prepareTelemetryCredentials, resolveTelemetryTeamId } from './lib/postman/telemetry-credentials.js';
-import { defaultWriteSpecFile, execute, resolveInputs, type GCPDependencies, type ReporterLike } from './runtime.js';
+import { defaultWriteSpecFile, execute, getInput, resolveInputs, type GCPDependencies, type ReporterLike } from './runtime.js';
 
 interface CliConfig {
   inputEnv: NodeJS.ProcessEnv;
@@ -80,7 +80,8 @@ const CLI_INPUT_NAMES = [
   'request-timeout-ms',
   'max-attempts',
   'postman-api-key',
-  'postman-access-token'
+  'postman-access-token',
+  'postman-region'
 ] as const;
 
 const META_OPTIONS = new Set(['result-json', 'dotenv-path', 'help', 'version']);
@@ -280,19 +281,24 @@ export async function runCli(
     logger: reporter
   });
   telemetry.setTeamId(resolveTelemetryTeamId(config.inputEnv));
-  const postmanApiKey = config.inputEnv.INPUT_POSTMAN_API_KEY ?? env.POSTMAN_API_KEY;
-  const postmanAccessToken = config.inputEnv.INPUT_POSTMAN_ACCESS_TOKEN ?? env.POSTMAN_ACCESS_TOKEN;
-  logger.addSecret(postmanApiKey);
-  logger.addSecret(postmanAccessToken);
-  const { accountType } = await logger.phase('prepare-telemetry-credentials', async () =>
-    prepareTelemetryCredentials({
-      postmanApiKey,
-      postmanAccessToken,
-      onToken: (token) => logger.addSecret(token),
-      onWarning: (message) => reporter.warning(message)
-    })
-  );
+  let accountType: string | undefined;
   try {
+    const postmanApiKey = getInput('postman-api-key', config.inputEnv) ?? env.POSTMAN_API_KEY;
+    const postmanAccessToken =
+      getInput('postman-access-token', config.inputEnv) ?? env.POSTMAN_ACCESS_TOKEN;
+    const postmanRegion = parsePostmanRegion(getInput('postman-region', config.inputEnv));
+    logger.addSecret(postmanApiKey);
+    logger.addSecret(postmanAccessToken);
+    const prepared = await logger.phase('prepare-telemetry-credentials', async () =>
+      prepareTelemetryCredentials({
+        postmanApiKey,
+        postmanAccessToken,
+        postmanRegion,
+        onToken: (token) => logger.addSecret(token),
+        onWarning: (message) => reporter.warning(message)
+      })
+    );
+    accountType = prepared.accountType;
     const sdkOptions = { requestTimeoutMs: inputs.requestTimeoutMs, maxAttempts: inputs.maxAttempts };
     const injected = runtime.dependencies;
     const result = await execute(

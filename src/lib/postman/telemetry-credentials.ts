@@ -1,12 +1,15 @@
+import type { PostmanRegion } from '@postman-cs/automation-core';
 import { resolveTelemetryAccountType } from './credential-identity.js';
 import { AccessTokenProvider } from './token-provider.js';
-import { POSTMAN_ENDPOINT_PROFILES } from './base-urls.js';
+import { resolvePostmanTelemetryEndpoints } from './base-urls.js';
 import { formatRejectedMint, inspectPmakIdentity, maskPmakDiagnostic } from './pmak-diagnostics.js';
 
 export interface PrepareTelemetryCredentialsOptions {
   postmanApiKey?: string;
   postmanAccessToken?: string;
+  postmanRegion?: PostmanRegion;
   apiBaseUrl?: string;
+  iapubBaseUrl?: string;
   onToken?: (token: string) => void;
   onWarning?: (message: string) => void;
   fetchImpl?: typeof fetch;
@@ -30,6 +33,9 @@ export function resolveTelemetryTeamId(env: NodeJS.ProcessEnv): string | undefin
 export async function prepareTelemetryCredentials(
   options: PrepareTelemetryCredentialsOptions
 ): Promise<PreparedTelemetryCredentials> {
+  const endpoints = resolvePostmanTelemetryEndpoints(options.postmanRegion);
+  const apiBaseUrl = options.apiBaseUrl || endpoints.apiBaseUrl;
+  const iapubBaseUrl = options.iapubBaseUrl || endpoints.iapubBaseUrl;
   const apiKey = String(options.postmanApiKey || '').trim();
   const accessToken = String(options.postmanAccessToken || '').trim();
   if (!apiKey && !accessToken) {
@@ -39,7 +45,7 @@ export async function prepareTelemetryCredentials(
   const provider = new AccessTokenProvider({
     accessToken,
     apiKey,
-    apiBaseUrl: options.apiBaseUrl || POSTMAN_ENDPOINT_PROFILES.prod.apiBaseUrl,
+    apiBaseUrl,
     onToken: options.onToken,
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {})
   });
@@ -48,14 +54,13 @@ export async function prepareTelemetryCredentials(
     try {
       await provider.refresh();
     } catch (error) {
-      // Telemetry-only path: discovery continues without account_type enrichment.
       const original = maskPmakDiagnostic(error instanceof Error ? error.message : String(error), [apiKey]);
       const status = error instanceof Error && 'status' in error && typeof error.status === 'number'
         ? error.status
         : undefined;
       const diagnosis = status === 401 || status === 403
         ? formatRejectedMint(original, await inspectPmakIdentity({
-            apiBaseUrl: options.apiBaseUrl || POSTMAN_ENDPOINT_PROFILES.prod.apiBaseUrl,
+            apiBaseUrl,
             apiKey,
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {})
           }))
@@ -65,7 +70,11 @@ export async function prepareTelemetryCredentials(
     }
   }
 
-  const accountType = await resolveTelemetryAccountType(provider.current(), options.fetchImpl);
+  const accountType = await resolveTelemetryAccountType(
+    provider.current(),
+    options.fetchImpl,
+    iapubBaseUrl
+  );
   return {
     provider,
     ...(accountType ? { accountType } : {})

@@ -101,6 +101,7 @@ npx @postman-cs/onboarding-gcp-spec-discovery \
 | `output-dir` | Directory under the repository root where generated specs are written. | no | `discovered-specs` |
 | `postman-api-key` | Optional service-account PMAK used to mint or re-mint a postman-access-token for telemetry enrichment (account_type). Not used for any GCP or Postman asset operation. | no | n/a |
 | `postman-access-token` | Optional Postman service-account access token, used only to enrich anonymous telemetry with the session account_type. When omitted, postman-api-key alone can mint one for the same purpose. Not used for any GCP or Postman asset operation. | no | n/a |
+| `postman-region` | Optional Postman cloud region (us or eu) used for telemetry credential calls. Defaults to us. | no | `us` |
 <!-- inputs-table:end -->
 
 ## Outputs
